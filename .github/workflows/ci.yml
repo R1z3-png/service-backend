@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  openapi:
+    name: Validate OpenAPI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install openapi-spec-validator==0.7.2
+          python -m openapi_spec_validator openapi.yaml
+
+  build:
+    name: Build and test on Java 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Compile, test and package
+        run: ./gradlew clean build --no-daemon --stacktrace
+      - name: Check packaged application
+        shell: bash
+        run: |
+          jar=$(find build/libs -name '*.jar' ! -name '*-plain.jar')
+          java -jar "$jar" --server.address=127.0.0.1 --server.port=8080 > build/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            kill -0 "$pid" 2>/dev/null || break
+            if curl -fs --max-time 2 http://127.0.0.1:8080/actuator/health | jq -e '.status == "UP"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat build/server.log
+          exit 1
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            build/reports/tests/test/
+            build/test-results/test/*.xml
+          retention-days: 7
+      - name: Upload executable JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-backend
+          path: |
+            build/libs/*.jar
+            !build/libs/*-plain.jar
+          if-no-files-found: error
+          retention-days: 7
