@@ -1,0 +1,228 @@
+openapi: 3.1.0
+info:
+  title: API бронирования переговорной
+  version: 0.1.0
+  description: |
+    Сервис хранит данные о переговорных и заявках в PostgreSQL.
+    У каждой переговорной есть уникальный номер (id).
+paths:
+  /bookings:
+    post:
+      operationId: createBooking
+      summary: Забронировать переговорную
+      description: |
+        Сервис присваивает новой заявке уникальный номер и статус ACTIVE.
+        Если клиент не дождался ответа, он повторяет запрос с тем же
+        Idempotency-Key и теми же значениями всех полей тела.
+
+        Для одной переговорной с одинаковыми временем начала и временем
+        окончания допускается только одна активная заявка.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Клиент генерирует уникальный ключ для каждой новой заявки и сохраняет его для повторов.
+          schema:
+            type: string
+            minLength: 1
+          example: 'b6bfeb90-8c8d-4c79-9803-bc42d07ef89e'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBooking'
+      responses:
+        '201':
+          description: Заявка создана или возвращён исходный ответ на повторный запрос.
+          headers:
+            Location:
+              required: true
+              description: Адрес созданной заявки.
+              schema:
+                type: string
+                format: uri-reference
+              example: /bookings/42
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          description: Отсутствует или пуст Idempotency-Key, некорректны данные заявки либо начало бронирования не раньше окончания.
+        '404':
+          description: Переговорная не найдена.
+        '409':
+          description: |
+            REQUEST_IN_PROGRESS — запрос с этим ключом ещё выполняется.
+            SLOT_TAKEN — на эту переговорную с теми же началом и окончанием уже есть активная заявка с другим ключом.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    enum: [REQUEST_IN_PROGRESS, SLOT_TAKEN]
+        '422':
+          description: Этот Idempotency-Key уже использован с другими данными заявки.
+    get:
+      operationId: listBookings
+      summary: Найти заявки
+      description: |
+        Без фильтра возвращаются заявки всех статусов. Фильтр применяется до
+        разбивки на страницы. Если hasNext равен true, для получения следующей
+        страницы увеличьте page на 1, сохранив остальные параметры.
+      parameters:
+        - name: status
+          in: query
+          description: Статус заявки.
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - name: page
+          in: query
+          description: Номер страницы, начиная с нуля.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          description: Максимальное число заявок на странице.
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+      responses:
+        '200':
+          description: Страница заявок.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingPage'
+        '400':
+          description: Неизвестный статус или некорректные параметры страницы.
+
+  /bookings/{id}:
+    get:
+      operationId: getBooking
+      summary: Посмотреть заявку по номеру
+      description: Отменённая заявка остаётся доступной по тому же номеру.
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Текущее состояние заявки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+
+  /bookings/{id}/cancellations:
+    post:
+      operationId: cancelBooking
+      summary: Отменить бронирование
+      description: Сервис переводит активную заявку в статус CANCELLED и освобождает переговорную на указанный в заявке период.
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Заявка отменена.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Booking'
+                  - type: object
+                    properties:
+                      status:
+                        const: CANCELLED
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+        '409':
+          description: Заявка уже отменена.
+
+components:
+  parameters:
+    BookingId:
+      name: id
+      in: path
+      required: true
+      description: Уникальный номер заявки.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 42
+
+  responses:
+    BookingNotFound:
+      description: Заявка с указанным номером не найдена.
+
+  schemas:
+    CreateBooking:
+      type: object
+      required: [roomId, email, startsAt, endsAt]
+      properties:
+        roomId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Номер переговорной.
+          example: 7
+        email:
+          type: string
+          format: email
+          description: Электронная почта пользователя.
+          example: user@example.com
+        startsAt:
+          type: string
+          format: date-time
+          description: Дата и время начала бронирования с указанием часового смещения.
+          example: '2027-01-15T10:00:00+03:00'
+        endsAt:
+          type: string
+          format: date-time
+          description: Дата и время окончания с указанием часового смещения. Должно быть позже startsAt.
+          example: '2027-01-15T11:00:00+03:00'
+
+    BookingStatus:
+      type: string
+      enum: [ACTIVE, CANCELLED]
+
+    Booking:
+      allOf:
+        - $ref: '#/components/schemas/CreateBooking'
+        - type: object
+          required: [id, status]
+          properties:
+            id:
+              type: integer
+              format: int64
+              minimum: 1
+              description: Уникальный номер заявки.
+              example: 42
+            status:
+              $ref: '#/components/schemas/BookingStatus'
+
+    BookingPage:
+      type: object
+      required: [items, page, size, hasNext]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        page:
+          type: integer
+          minimum: 0
+          description: Номер текущей страницы.
+        size:
+          type: integer
+          minimum: 1
+          description: Запрошенный размер страницы.
+        hasNext:
+          type: boolean
+          description: Есть ли следующая страница.
