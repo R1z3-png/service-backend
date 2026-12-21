@@ -77,6 +77,7 @@ class BookingRepository(private val jdbc: JdbcClient) {
     }
 
     fun list(status: BookingStatus?, page: Int, size: Int): BookingPage {
+        val request = BookingPageRequest(page, size)
         val items = jdbc.sql(
             """
             SELECT * FROM bookings
@@ -84,10 +85,10 @@ class BookingRepository(private val jdbc: JdbcClient) {
             ORDER BY id LIMIT :limit OFFSET :offset
             """.trimIndent()
         ).param("status", status?.name)
-            .param("limit", size.toLong() + 1)
-            .param("offset", page.toLong() * size)
+            .param("limit", request.limit)
+            .param("offset", request.offset)
             .query(mapper).list()
-        return BookingPage(items.take(size), page, size, items.size > size)
+        return request.toPage(items)
     }
 
     private fun notFound(id: Long) =

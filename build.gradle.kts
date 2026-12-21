@@ -36,4 +36,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    dependsOn(tasks.bootJar)
+    systemProperty("booking.jar", tasks.bootJar.get().archiveFile.get().asFile.absolutePath)
 }
