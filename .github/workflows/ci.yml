@@ -42,6 +42,8 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v5
+      - name: Start PostgreSQL
+        run: docker compose up -d --wait postgres
       - name: Compile, test and package
         run: ./gradlew clean build --no-daemon --stacktrace
       - name: Check packaged application
@@ -60,6 +62,12 @@ jobs:
           done
           cat build/server.log
           exit 1
+      - name: Verify initial PostgreSQL data
+        run: |
+          result=$(docker compose exec -T postgres psql -U bookings -d bookings -At -v ON_ERROR_STOP=1 \
+            -c 'SELECT count(*), (SELECT count(*) FROM bookings) FROM rooms')
+          echo "rooms|bookings = $result"
+          test "$result" = '3|0'
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4

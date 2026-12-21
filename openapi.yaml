@@ -5,6 +5,10 @@ info:
   description: |
     Сервис хранит данные о переговорных и заявках в PostgreSQL.
     У каждой переговорной есть уникальный номер (id).
+
+    При ошибке сервис возвращает application/problem+json. Клиент определяет
+    причину отказа по стабильному значению type. Поля title и detail
+    предназначены для пользователя. Поле instance обозначает конкретный случай ошибки.
 paths:
   /bookings:
     post:
@@ -48,24 +52,120 @@ paths:
               schema:
                 $ref: '#/components/schemas/Booking'
         '400':
-          description: Отсутствует или пуст Idempotency-Key, некорректны данные заявки либо начало бронирования не раньше окончания.
+          description: Некорректные данные заявки или ключ идемпотентности.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status:
+                        const: 400
+                      type:
+                        enum:
+                          - /problems/missing-field
+                          - /problems/invalid-data
+                          - /problems/invalid-interval
+                          - /problems/missing-idempotency-key
+                          - /problems/empty-idempotency-key
+                          - /problems/idempotency-key-reused
+              examples:
+                missing-field:
+                  value:
+                    type: /problems/missing-field
+                    title: Пропущено обязательное поле
+                    status: 400
+                    detail: Укажите поле email.
+                    instance: /errors/400-missing-field-42
+                invalid-data:
+                  value:
+                    type: /problems/invalid-data
+                    title: Неверный формат данных
+                    status: 400
+                    detail: Укажите корректный адрес электронной почты.
+                    instance: /errors/400-invalid-data-42
+                invalid-interval:
+                  value:
+                    type: /problems/invalid-interval
+                    title: Неверный период бронирования
+                    status: 400
+                    detail: Время окончания должно быть позже времени начала.
+                    instance: /errors/400-invalid-interval-42
+                missing-idempotency-key:
+                  value:
+                    type: /problems/missing-idempotency-key
+                    title: Не указан ключ идемпотентности
+                    status: 400
+                    detail: Передайте заголовок Idempotency-Key.
+                    instance: /errors/400-missing-idempotency-key-42
+                empty-idempotency-key:
+                  value:
+                    type: /problems/empty-idempotency-key
+                    title: Пустой ключ идемпотентности
+                    status: 400
+                    detail: Значение Idempotency-Key не должно быть пустым.
+                    instance: /errors/400-empty-idempotency-key-42
+                idempotency-key-reused:
+                  value:
+                    type: /problems/idempotency-key-reused
+                    title: Ключ уже использован
+                    status: 400
+                    detail: Для заявки с другими данными укажите новый Idempotency-Key.
+                    instance: /errors/400-idempotency-key-reused-42
         '404':
           description: Переговорная не найдена.
-        '409':
-          description: |
-            REQUEST_IN_PROGRESS — запрос с этим ключом ещё выполняется.
-            SLOT_TAKEN — на эту переговорную с теми же началом и окончанием уже есть активная заявка с другим ключом.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                type: object
-                required: [code]
-                properties:
-                  code:
-                    type: string
-                    enum: [REQUEST_IN_PROGRESS, SLOT_TAKEN]
-        '422':
-          description: Этот Idempotency-Key уже использован с другими данными заявки.
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status:
+                        const: 404
+                      type:
+                        const: /problems/room-not-found
+              examples:
+                room-not-found:
+                  value:
+                    type: /problems/room-not-found
+                    title: Переговорная не найдена
+                    status: 404
+                    detail: Переговорная с номером 7 не найдена.
+                    instance: /errors/404-room-not-found-42
+        '409':
+          description: Запрос ещё выполняется или переговорная занята.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status:
+                        const: 409
+                      type:
+                        enum:
+                          - /problems/request-in-progress
+                          - /problems/slot-taken
+              examples:
+                request-in-progress:
+                  value:
+                    type: /problems/request-in-progress
+                    title: Запрос ещё выполняется
+                    status: 409
+                    detail: Повторите запрос позже с тем же Idempotency-Key.
+                    instance: /errors/409-request-in-progress-42
+                slot-taken:
+                  value:
+                    type: /problems/slot-taken
+                    title: Переговорная занята
+                    status: 409
+                    detail: На эту переговорную с теми же началом и окончанием уже есть активная заявка с другим ключом.
+                    instance: /errors/409-slot-taken-42
+        '500':
+          $ref: '#/components/responses/InternalServerError'
     get:
       operationId: listBookings
       summary: Найти заявки
@@ -102,6 +202,44 @@ paths:
                 $ref: '#/components/schemas/BookingPage'
         '400':
           description: Неизвестный статус или некорректные параметры страницы.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status:
+                        const: 400
+                      type:
+                        enum:
+                          - /problems/invalid-status
+                          - /problems/invalid-page
+                          - /problems/invalid-size
+              examples:
+                invalid-status:
+                  value:
+                    type: /problems/invalid-status
+                    title: Неизвестный статус
+                    status: 400
+                    detail: Укажите ACTIVE или CANCELLED.
+                    instance: /errors/400-invalid-status-42
+                invalid-page:
+                  value:
+                    type: /problems/invalid-page
+                    title: Неверный номер страницы
+                    status: 400
+                    detail: Номер страницы должен быть целым числом от нуля.
+                    instance: /errors/400-invalid-page-42
+                invalid-size:
+                  value:
+                    type: /problems/invalid-size
+                    title: Неверный размер страницы
+                    status: 400
+                    detail: Размер страницы должен быть положительным целым числом.
+                    instance: /errors/400-invalid-size-42
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /bookings/{id}:
     get:
@@ -117,8 +255,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/InvalidBookingId'
         '404':
           $ref: '#/components/responses/BookingNotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /bookings/{id}/cancellations:
     post:
@@ -139,10 +281,33 @@ paths:
                     properties:
                       status:
                         const: CANCELLED
+        '400':
+          $ref: '#/components/responses/InvalidBookingId'
         '404':
           $ref: '#/components/responses/BookingNotFound'
         '409':
           description: Заявка уже отменена.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status:
+                        const: 409
+                      type:
+                        const: /problems/booking-already-cancelled
+              examples:
+                booking-already-cancelled:
+                  value:
+                    type: /problems/booking-already-cancelled
+                    title: Заявка уже отменена
+                    status: 409
+                    detail: Заявка с номером 42 уже отменена.
+                    instance: /errors/409-booking-already-cancelled-42
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
 components:
   parameters:
@@ -158,10 +323,101 @@ components:
       example: 42
 
   responses:
+    InvalidBookingId:
+      description: Неверный номер заявки.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status:
+                    const: 400
+                  type:
+                    const: /problems/invalid-booking-id
+          examples:
+            invalid-booking-id:
+              value:
+                type: /problems/invalid-booking-id
+                title: Неверный номер заявки
+                status: 400
+                detail: Номер заявки должен быть положительным целым числом в диапазоне int64.
+                instance: /errors/400-invalid-booking-id-42
+    InternalServerError:
+      description: Внутренний сбой. Детали исключения остаются только в журнале сервера.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status:
+                    const: 500
+                  type:
+                    const: /problems/internal-server-error
+                  title:
+                    const: Внутренняя ошибка сервера
+                  detail:
+                    const: Не удалось обработать запрос.
+          examples:
+            internal-server-error:
+              value:
+                type: /problems/internal-server-error
+                title: Внутренняя ошибка сервера
+                status: 500
+                detail: Не удалось обработать запрос.
+                instance: /errors/500-internal-server-error-42
     BookingNotFound:
       description: Заявка с указанным номером не найдена.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status:
+                    const: 404
+                  type:
+                    const: /problems/booking-not-found
+          examples:
+            booking-not-found:
+              value:
+                type: /problems/booking-not-found
+                title: Заявка не найдена
+                status: 404
+                detail: Заявка с номером 42 не найдена.
+                instance: /errors/404-booking-not-found-42
 
   schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Стабильный идентификатор причины отказа.
+        title:
+          type: string
+          minLength: 1
+          description: Краткое название ошибки.
+        status:
+          type: integer
+          description: HTTP-код ответа.
+        detail:
+          type: string
+          minLength: 1
+          description: Пояснение для пользователя без технических деталей исключения.
+        instance:
+          type: string
+          format: uri-reference
+          minLength: 1
+          description: Идентификатор конкретного случая ошибки для поиска в журнале.
+
     CreateBooking:
       type: object
       required: [roomId, email, startsAt, endsAt]
